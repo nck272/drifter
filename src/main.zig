@@ -16,11 +16,20 @@ pub fn main(init: std.process.Init.Minimal) !void {
     }
 
     const args = init.args.toSlice(globals.alloc) catch std.process.fatal("Out of memory!", .{});
+    if (args.len < 2) std.process.fatal("missing arguments", .{});
     defer globals.alloc.free(args);
 
     const cfg = try parse(args[1..]);
 
-    try drifter.start(globals.alloc, cfg);
+    try drifter.init(globals.alloc, cfg);
+    defer drifter.deinit();
+
+    drifter.update(cfg);
+
+    while (drifter.dispatch()) {
+        drifter.reload(globals.alloc);
+        drifter.render(globals.alloc);
+    }
 }
 
 fn parse(args: []const [:0]const u8) !drifter.Config {

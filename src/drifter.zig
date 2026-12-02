@@ -8,15 +8,11 @@ const zwlr = wayland.client.zwlr;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 
-var alloc_buf: [128]u8 = undefined;
-var fix_buffer: std.heap.FixedBufferAllocator = .init(&alloc_buf);
-
 const log = std.log.scoped(.drifter);
 
 const FRACT_DENOM = 120;
 
 pub const State = struct {
-    should_quit: bool,
     output: *Output,
 
     display: ?*wl.Display,
@@ -30,7 +26,6 @@ pub const State = struct {
     pub fn init(alloc: std.mem.Allocator, cfg: Config) *@This() {
         const self = alloc.create(@This()) catch logOOM();
         self.* = .{
-            .should_quit = false,
             .output = .init(alloc, self, cfg),
             .display = null,
             .compositor = null,
@@ -88,13 +83,13 @@ pub const Output = struct {
     buffer_width: u32,
     buffer_height: u32,
 
-    pub fn init(alloc: std.mem.Allocator, state: *State, cfg: Config) *@This() {
+    pub fn init(alloc: std.mem.Allocator, state_: *State, cfg: Config) *@This() {
         const self = alloc.create(@This()) catch logOOM();
         self.* = .{
-            .alloc = fix_buffer.allocator(),
+            .alloc = alloc,
             .wl_name = 0,
             .wl_output = null,
-            .state = state,
+            .state = state_,
             .name = undefined,
             .identifier = undefined,
             .config = cfg,
@@ -230,40 +225,6 @@ pub const Output = struct {
     }
 };
 
-pub fn start(alloc: std.mem.Allocator, cfg: Config) !void {
-    const display = try wl.Display.connect(null);
-    defer display.disconnect();
-
-    const state = State.init(alloc, cfg);
-
-    const registry = try display.getRegistry();
-    registry.setListener(*State, registryListener, state);
-
-    if (display.roundtrip() != .SUCCESS) std.process.fatal("Roundtrip failed.", .{});
-
-    while (display.dispatch() == .SUCCESS and !state.should_quit) {
-        const out = state.output;
-
-        if (out.needs_ack) {
-            out.needs_ack = false;
-            std.debug.assert(out.layer_surface != null);
-            out.layer_surface.?.ackConfigure(out.configure_serial);
-        }
-
-        if (out.width > 0 and out.height > 0) {
-            const surface = loadBackgroundImage(out.alloc, out.config.path);
-            if (surface == null) {
-                log.err("failed to load image: {s}", .{out.config.path});
-                return;
-            }
-            std.debug.assert(surface != null);
-            errdefer surface.?.destroy();
-
-            renderFrame(out.alloc, out, surface);
-        }
-    }
-}
-
 pub fn registryListener(
     registry: *wl.Registry,
     event: wl.Registry.Event,
@@ -271,29 +232,50 @@ pub fn registryListener(
 ) void {
     switch (event) {
         .global => |ev| {
-            const name = ev.name;
-            const iface = ev.interface;
-            const ver = ev.version;
-
-            if (std.mem.orderZ(u8, wl.Compositor.interface.name, iface) == .eq) {
-                state.compositor = registry.bind(name, wl.Compositor, ver) catch logOOM();
-            } else if (std.mem.orderZ(u8, wl.Shm.interface.name, iface) == .eq) {
-                state.shm = registry.bind(name, wl.Shm, ver) catch logOOM();
-            } else if (std.mem.orderZ(u8, zwlr.LayerShellV1.interface.name, iface) == .eq) {
-                state.layer_shell = registry.bind(name, zwlr.LayerShellV1, ver) catch logOOM();
-            } else if (std.mem.orderZ(u8, wp.Viewporter.interface.name, iface) == .eq) {
-                state.viewporter = registry.bind(name, wp.Viewporter, ver) catch logOOM();
-            } else if (std.mem.orderZ(u8, wp.SinglePixelBufferManagerV1.interface.name, iface) == .eq) {
-                state.single_pixel_buffer_manager = registry.bind(
-                    name,
-                    wp.SinglePixelBufferManagerV1,
-                    ver,
+            if (std.mem.orderZ(u8, wl.Compositor.interface.name, ev.interface) == .eq) {
+                state.compositor = registry.bind(
+                    ev.name,
+                    wl.Compositor,
+                    ev.version,
                 ) catch logOOM();
-            } else if (std.mem.orderZ(u8, wp.FractionalScaleManagerV1.interface.name, iface) == .eq) {
-                state.fract_scale_manager = registry.bind(name, wp.FractionalScaleManagerV1, ver) catch logOOM();
-            } else if (std.mem.orderZ(u8, wl.Output.interface.name, iface) == .eq) {
-                state.output.wl_name = name;
-                state.output.wl_output = registry.bind(ev.name, wl.Output, ev.version) catch logOOM();
+            } else if (std.mem.orderZ(u8, wl.Shm.interface.name, ev.interface) == .eq) {
+                state.shm = registry.bind(
+                    ev.name,
+                    wl.Shm,
+                    ev.version,
+                ) catch logOOM();
+            } else if (std.mem.orderZ(u8, zwlr.LayerShellV1.interface.name, ev.interface) == .eq) {
+                state.layer_shell = registry.bind(
+                    ev.name,
+                    zwlr.LayerShellV1,
+                    ev.version,
+                ) catch logOOM();
+            } else if (std.mem.orderZ(u8, wp.Viewporter.interface.name, ev.interface) == .eq) {
+                state.viewporter = registry.bind(
+                    ev.name,
+                    wp.Viewporter,
+                    ev.version,
+                ) catch logOOM();
+            } else if (std.mem.orderZ(u8, wp.SinglePixelBufferManagerV1.interface.name, ev.interface) == .eq) {
+                state.single_pixel_buffer_manager = registry.bind(
+                    ev.name,
+                    wp.SinglePixelBufferManagerV1,
+                    ev.version,
+                ) catch logOOM();
+            } else if (std.mem.orderZ(u8, wp.FractionalScaleManagerV1.interface.name, ev.interface) == .eq) {
+                state.fract_scale_manager = registry.bind(
+                    ev.name,
+                    wp.FractionalScaleManagerV1,
+                    ev.version,
+                ) catch logOOM();
+            } else if (std.mem.orderZ(u8, wl.Output.interface.name, ev.interface) == .eq) {
+                state.output.wl_name = ev.name;
+                state.output.wl_output = registry.bind(
+                    ev.name,
+                    wl.Output,
+                    ev.version,
+                ) catch logOOM();
+
                 std.debug.assert(state.output.wl_output != null);
                 state.output.wl_output.?.setListener(*Output, Output.listener, state.output);
             }
@@ -304,63 +286,16 @@ pub fn registryListener(
     }
 }
 
-fn loadBackgroundImage(alloc: std.mem.Allocator, path: [:0]const u8) ?*cairo.Surface {
-    const image: *cairo.Surface = .createFromPng(alloc, path);
-    errdefer image.destroy(alloc);
-
-    const status = image.status();
-    if (status != .success) {
-        log.err("failed to read background image: {s}", .{@tagName(status)});
-        return null;
-    }
-
-    return image;
-}
-
-fn renderFrame(alloc: std.mem.Allocator, out: *Output, surface: ?*cairo.Surface) void {
-    var buffer_width: u32 = 0;
-    var buffer_height: u32 = 0;
-    getBufferSize(out, &buffer_width, &buffer_height);
-
-    var buf: ?*wl.Buffer = null;
-    defer if (buf) |b| b.destroy();
-    if (buffer_width != out.buffer_width or buffer_height != out.buffer_height) {
-        buf = drawBuffer(
-            alloc,
-            out,
-            surface,
-            buffer_width,
-            buffer_height,
-        );
-        if (buf == null) return;
-
-        std.debug.assert(out.surface != null);
-        out.surface.?.attach(buf, 0, 0);
-        out.surface.?.damageBuffer(0, 0, @intCast(buffer_width), @intCast(buffer_height));
-
-        out.buffer_width = buffer_width;
-        out.buffer_height = buffer_height;
-    }
-
-    if (out.viewport) |vp| {
-        vp.setDestination(@intCast(out.width), @intCast(out.height));
-    } else {
-        out.surface.?.setBufferScale(out.scale);
-    }
-
-    out.surface.?.commit();
-}
-
 fn renderBackgroundImage(
     alloc: std.mem.Allocator,
     cairo_: *cairo.Cairo,
-    image: *cairo.Surface,
+    surface: *cairo.Surface,
     mode: Config.BgMode,
     buffer_width: u32,
     buffer_height: u32,
 ) void {
-    const iw: f64 = @floatFromInt(image.getWidth());
-    const ih: f64 = @floatFromInt(image.getHeight());
+    const iw: f64 = @floatFromInt(surface.getWidth());
+    const ih: f64 = @floatFromInt(surface.getHeight());
     const bw: f64 = @floatFromInt(buffer_width);
     const bh: f64 = @floatFromInt(buffer_height);
 
@@ -368,7 +303,7 @@ fn renderBackgroundImage(
         .stretch => {
             cairo_.save();
             cairo_.scale(bw / iw, bh / ih);
-            cairo_.setSourceSurface(image, 0, 0);
+            cairo_.setSourceSurface(surface, 0, 0);
         },
         .fill => {
             const window_ratio: f64 = bw / bh;
@@ -377,11 +312,11 @@ fn renderBackgroundImage(
             if (window_ratio > bg_ratio) {
                 const scale: f64 = bw / iw;
                 cairo_.scale(scale, scale);
-                cairo_.setSourceSurface(image, 0, bh / 2 / scale - ih / 2);
+                cairo_.setSourceSurface(surface, 0, bh / 2 / scale - ih / 2);
             } else {
                 const scale: f64 = bh / ih;
                 cairo_.scale(scale, scale);
-                cairo_.setSourceSurface(image, bw / 2 / scale - iw / 2, 0);
+                cairo_.setSourceSurface(surface, bw / 2 / scale - iw / 2, 0);
             }
         },
         .fit => {
@@ -391,18 +326,18 @@ fn renderBackgroundImage(
             if (window_ratio > bg_ratio) {
                 const scale: f64 = bh / ih;
                 cairo_.scale(scale, scale);
-                cairo_.setSourceSurface(image, bw / 2 / scale - iw / 2, 0);
+                cairo_.setSourceSurface(surface, bw / 2 / scale - iw / 2, 0);
             } else {
                 const scale: f64 = bw / iw;
                 cairo_.scale(scale, scale);
-                cairo_.setSourceSurface(image, 0, bh / 2 / scale - ih / 2);
+                cairo_.setSourceSurface(surface, 0, bh / 2 / scale - ih / 2);
             }
         },
         .center => {
-            cairo_.setSourceSurface(image, bw / 2 - iw / 2, bh / 2 - ih / 2);
+            cairo_.setSourceSurface(surface, bw / 2 - iw / 2, bh / 2 - ih / 2);
         },
         .tile => {
-            const pattern: *cairo.Pattern = .createForSurface(alloc, image);
+            const pattern: *cairo.Pattern = .createForSurface(alloc, surface);
             pattern.setExtend(.repeat);
             cairo_.setSource(pattern);
             pattern.destroy(alloc);
@@ -423,10 +358,10 @@ pub fn getBufferSize(out: *Output, buffer_width: *u32, buffer_height: *u32) void
     }
 }
 
-fn drawBuffer(
+pub fn drawBuffer(
     alloc: std.mem.Allocator,
     out: *Output,
-    surface: ?*cairo.Surface,
+    surface: *cairo.Surface,
     buffer_width: u32,
     buffer_height: u32,
 ) ?*wl.Buffer {
@@ -447,7 +382,7 @@ fn drawBuffer(
     std.debug.assert(cairo_ != null);
     cairo_.?.paint();
 
-    if (surface) |sf| renderBackgroundImage(alloc, cairo_.?, sf, out.config.mode, buffer_width, buffer_height);
+    renderBackgroundImage(alloc, cairo_.?, surface, out.config.mode, buffer_width, buffer_height);
 
     const wl_buff: ?*wl.Buffer = pool_buf.buffer;
     pool_buf.buffer = null;

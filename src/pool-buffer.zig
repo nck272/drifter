@@ -53,5 +53,5 @@ pub fn deinit(self: *@This(), alloc: std.mem.Allocator) void {
     if (self.cairo_) |cr| cr.destroy(alloc);
     if (self.surface) |s| s.destroy(alloc);
     std.posix.munmap(self.data);
-    self.* = .{};
+    alloc.destroy(self);
 }

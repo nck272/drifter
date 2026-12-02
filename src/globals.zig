@@ -1,14 +1,20 @@
 const std = @import("std");
 
+var arena: std.heap.ArenaAllocator = undefined;
+var threaded: std.Io.Threaded = undefined;
+
 pub var alloc: std.mem.Allocator = undefined;
 pub var io: std.Io = undefined;
 
 pub fn init() void {
-    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
-    defer arena.deinit();
+    arena = .init(std.heap.page_allocator);
     alloc = arena.allocator();
 
-    var threaded: std.Io.Threaded = .init(alloc, .{});
-    defer threaded.deinit();
+    threaded = .init(alloc, .{});
     io = threaded.io();
+}
+
+pub fn deinit() void {
+    arena.deinit();
+    threaded.deinit();
 }
