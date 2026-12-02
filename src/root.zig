@@ -15,6 +15,7 @@ const log = std.log.scoped(.drifter);
 var state: ?*State = null;
 var display: ?*wl.Display = null;
 var surface: ?*cairo.Surface = null;
+var should_redraw = false;
 
 pub fn init(alloc: std.mem.Allocator, cfg: Config) !void {
     display = try wl.Display.connect(null);
@@ -40,7 +41,7 @@ pub fn update(cfg: Config) void {
     state.?.output.config = cfg;
 }
 
-pub fn reload(alloc: std.mem.Allocator) void {
+pub fn redraw(alloc: std.mem.Allocator) void {
     std.debug.assert(state != null);
 
     if (surface) |sf| sf.destroy(alloc);
@@ -51,6 +52,8 @@ pub fn reload(alloc: std.mem.Allocator) void {
         log.err("failed to read background image: {s}", .{@tagName(status)});
         return;
     }
+
+    should_redraw = true;
 }
 
 pub fn render(alloc: std.mem.Allocator) void {
@@ -74,7 +77,9 @@ pub fn render(alloc: std.mem.Allocator) void {
 
     var buf: ?*wl.Buffer = null;
     defer if (buf) |b| b.destroy();
-    if (buffer_width != out.buffer_width or buffer_height != out.buffer_height) {
+    if (should_redraw or
+        (buffer_width != out.buffer_width or buffer_height != out.buffer_height))
+    {
         buf = drifter.drawBuffer(
             alloc,
             out,
@@ -89,6 +94,8 @@ pub fn render(alloc: std.mem.Allocator) void {
 
         out.buffer_width = buffer_width;
         out.buffer_height = buffer_height;
+
+        if (should_redraw) should_redraw = false;
     }
 
     if (out.viewport) |vp| {
