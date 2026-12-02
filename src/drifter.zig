@@ -78,10 +78,7 @@ pub const Output = struct {
     scale: i32,
     pref_fract_scale: u32,
     configure_serial: u32,
-    dirty: bool,
     needs_ack: bool,
-    buffer_width: u32,
-    buffer_height: u32,
 
     pub fn init(alloc: std.mem.Allocator, state_: *State, cfg: Config) *@This() {
         const self = alloc.create(@This()) catch logOOM();
@@ -104,10 +101,7 @@ pub const Output = struct {
             .scale = 0,
             .pref_fract_scale = 0,
             .configure_serial = 0,
-            .dirty = false,
             .needs_ack = false,
-            .buffer_width = 0,
-            .buffer_height = 0,
         };
         return self;
     }
@@ -134,9 +128,6 @@ pub const Output = struct {
             },
             .scale => |factor| {
                 output.scale = factor.factor;
-                if (output.width > 0 and output.height > 0) {
-                    output.dirty = true;
-                }
             },
             .name => |name_t| {
                 const name = std.mem.span(name_t.name);
@@ -210,7 +201,6 @@ pub const Output = struct {
             .configure => |conf| {
                 output.width = conf.width;
                 output.height = conf.height;
-                output.dirty = true;
                 output.configure_serial = conf.serial;
                 output.needs_ack = true;
             },

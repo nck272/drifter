@@ -26,9 +26,8 @@ pub const Cairo = struct {
         c.cairo_paint(self.data);
     }
 
-    pub fn destroy(self: *@This(), alloc: std.mem.Allocator) void {
+    pub fn destroy(self: *@This()) void {
         c.cairo_destroy(self.data);
-        alloc.destroy(self);
     }
 
     pub fn setSource(self: *@This(), pattern: *Pattern) void {
@@ -141,9 +140,8 @@ pub const Surface = struct {
         return c.cairo_image_surface_get_height(self.data);
     }
 
-    pub fn destroy(self: *@This(), alloc: std.mem.Allocator) void {
+    pub fn destroy(self: *@This()) void {
         c.cairo_surface_destroy(self.data);
-        alloc.destroy(self);
     }
 };
 

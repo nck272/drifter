@@ -50,8 +50,8 @@ pub fn init(
 
 pub fn deinit(self: *@This(), alloc: std.mem.Allocator) void {
     if (self.buffer) |b| b.destroy();
-    if (self.cairo_) |cr| cr.destroy(alloc);
-    if (self.surface) |s| s.destroy(alloc);
+    if (self.cairo_) |cr| cr.destroy();
+    if (self.surface) |s| s.destroy();
     std.posix.munmap(self.data);
     alloc.destroy(self);
 }

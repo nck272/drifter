@@ -44,7 +44,7 @@ pub fn update(cfg: Config) void {
 pub fn redraw(alloc: std.mem.Allocator) void {
     std.debug.assert(state != null);
 
-    if (surface) |sf| sf.destroy(alloc);
+    if (surface) |sf| sf.destroy();
     surface = .createFromPng(alloc, state.?.output.config.path);
 
     const status = surface.?.status();
@@ -71,31 +71,25 @@ pub fn render(alloc: std.mem.Allocator) void {
 
     if (out.width <= 0 or out.height <= 0) return;
 
-    var buffer_width: u32 = 0;
-    var buffer_height: u32 = 0;
-    drifter.getBufferSize(out, &buffer_width, &buffer_height);
+    if (should_redraw) {
+        var buffer_width: u32 = 0;
+        var buffer_height: u32 = 0;
+        drifter.getBufferSize(out, &buffer_width, &buffer_height);
 
-    var buf: ?*wl.Buffer = null;
-    defer if (buf) |b| b.destroy();
-    if (should_redraw or
-        (buffer_width != out.buffer_width or buffer_height != out.buffer_height))
-    {
-        buf = drifter.drawBuffer(
+        const buf: ?*wl.Buffer = drifter.drawBuffer(
             alloc,
             out,
             surface.?,
             buffer_width,
             buffer_height,
         );
+        defer if (buf) |b| b.destroy();
         if (buf == null) return;
 
         out.surface.?.attach(buf, 0, 0);
         out.surface.?.damageBuffer(0, 0, @intCast(buffer_width), @intCast(buffer_height));
 
-        out.buffer_width = buffer_width;
-        out.buffer_height = buffer_height;
-
-        if (should_redraw) should_redraw = false;
+        should_redraw = false;
     }
 
     if (out.viewport) |vp| {

@@ -27,7 +27,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     drifter.update(cfg);
 
     while (drifter.dispatch()) {
-        drifter.reload(globals.alloc);
+        drifter.redraw(globals.alloc);
         drifter.render(globals.alloc);
     }
 }
