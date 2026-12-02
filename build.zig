@@ -31,7 +31,7 @@ pub fn build(b: *std.Build) void {
         },
     });
 
-    const drifter = b.createModule(.{
+    const drifter = b.addModule("drifter", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
         .optimize = optimize,
