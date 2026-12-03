@@ -23,10 +23,10 @@ pub const State = struct {
     single_pixel_buffer_manager: ?*wp.SinglePixelBufferManagerV1,
     fract_scale_manager: ?*wp.FractionalScaleManagerV1,
 
-    pub fn init(alloc: std.mem.Allocator, cfg: Config) *@This() {
+    pub fn init(alloc: std.mem.Allocator) *@This() {
         const self = alloc.create(@This()) catch logOOM();
         self.* = .{
-            .output = .init(alloc, self, cfg),
+            .output = .init(alloc, self),
             .display = null,
             .compositor = null,
             .shm = null,
@@ -43,20 +43,13 @@ pub const State = struct {
     }
 };
 
-pub const Config = struct {
-    path: [:0]const u8,
-    mode: BgMode,
-
-    pub const BgMode = enum {
-        stretch,
-        fill,
-        fit,
-        center,
-        tile,
-        none,
-    };
-
-    pub const default: @This() = .{ .path = "", .mode = .none };
+pub const BgMode = enum {
+    stretch,
+    fill,
+    fit,
+    center,
+    tile,
+    none,
 };
 
 pub const Output = struct {
@@ -65,7 +58,6 @@ pub const Output = struct {
     state: *State,
     name: []const u8,
     identifier: []const u8,
-    config: Config,
 
     surface: ?*wl.Surface,
     layer_surface: ?*zwlr.LayerSurfaceV1,
@@ -80,7 +72,7 @@ pub const Output = struct {
     configure_serial: u32,
     needs_ack: bool,
 
-    pub fn init(alloc: std.mem.Allocator, state_: *State, cfg: Config) *@This() {
+    pub fn init(alloc: std.mem.Allocator, state_: *State) *@This() {
         const self = alloc.create(@This()) catch logOOM();
         self.* = .{
             .alloc = alloc,
@@ -89,7 +81,6 @@ pub const Output = struct {
             .state = state_,
             .name = undefined,
             .identifier = undefined,
-            .config = cfg,
 
             .surface = null,
             .layer_surface = null,
@@ -280,9 +271,9 @@ fn renderBackgroundImage(
     alloc: std.mem.Allocator,
     cairo_: *cairo.Cairo,
     surface: *cairo.Surface,
-    mode: Config.BgMode,
     buffer_width: u32,
     buffer_height: u32,
+    mode: BgMode,
 ) void {
     const iw: f64 = @floatFromInt(surface.getWidth());
     const ih: f64 = @floatFromInt(surface.getHeight());
@@ -354,6 +345,7 @@ pub fn drawBuffer(
     surface: *cairo.Surface,
     buffer_width: u32,
     buffer_height: u32,
+    mode: BgMode,
 ) ?*wl.Buffer {
     const pool_buf = alloc.create(pool_buffer) catch logOOM();
     pool_buf.init(
@@ -372,7 +364,7 @@ pub fn drawBuffer(
     std.debug.assert(cairo_ != null);
     cairo_.?.paint();
 
-    renderBackgroundImage(alloc, cairo_.?, surface, out.config.mode, buffer_width, buffer_height);
+    renderBackgroundImage(alloc, cairo_.?, surface, buffer_width, buffer_height, mode);
 
     const wl_buff: ?*wl.Buffer = pool_buf.buffer;
     pool_buf.buffer = null;

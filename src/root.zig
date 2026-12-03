@@ -10,7 +10,7 @@ const Surface = cairo.Surface;
 
 const drifter = @import("drifter.zig");
 pub const State = drifter.State;
-pub const Config = drifter.Config;
+pub const BgMode = drifter.BgMode;
 
 const log = std.log.scoped(.drifter);
 
@@ -36,6 +36,7 @@ pub fn render(
     surface: *Surface,
     state: *State,
     alloc: std.mem.Allocator,
+    mode: BgMode,
 ) void {
     const out = state.output;
     if (out.needs_ack) {
@@ -57,6 +58,7 @@ pub fn render(
         surface,
         buffer_width,
         buffer_height,
+        mode,
     );
     defer if (buf) |b| b.destroy();
     if (buf == null) return;

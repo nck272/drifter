@@ -21,7 +21,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer alloc.free(args);
 
     const cfg = try parse(args[1..]);
-    const state: *drifter.State = .init(alloc, cfg);
+    const state: *drifter.State = .init(alloc);
     defer state.deinit();
 
     const display = try wl.Display.connect(null);
@@ -31,17 +31,27 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     if (display.roundtrip() != .SUCCESS) std.process.fatal("Roundtrip failed.", .{});
 
-    const surface = try drifter.create(alloc, state.output.config.path);
+    const surface = try drifter.create(alloc, cfg.path);
     errdefer surface.destroy();
 
     while (display.dispatch() == .SUCCESS) {
-        drifter.render(surface, state, alloc);
+        drifter.render(surface, state, alloc, cfg.mode);
     }
 }
 
-fn parse(args: []const [:0]const u8) !drifter.Config {
+pub const Config = struct {
+    path: [:0]const u8,
+    mode: drifter.BgMode,
+
+    pub const default: @This() = .{
+        .path = undefined,
+        .mode = .stretch,
+    };
+};
+
+fn parse(args: []const [:0]const u8) !Config {
     var state: enum { default, mode } = .default;
-    var cfg: drifter.Config = .default;
+    var cfg: Config = .default;
     for (args, 0..args.len) |arg, i| {
         switch (state) {
             .default => {
