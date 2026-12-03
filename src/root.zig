@@ -6,7 +6,7 @@ const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 
 const cairo = @import("cairo.zig");
-const Surface = cairo.Surface;
+pub const Surface = cairo.Surface;
 
 const drifter = @import("drifter.zig");
 pub const State = drifter.State;
@@ -33,9 +33,9 @@ pub fn create(alloc: std.mem.Allocator, path: [:0]const u8) Surface.SurfaceError
 }
 
 pub fn render(
+    alloc: std.mem.Allocator,
     surface: *Surface,
     state: *State,
-    alloc: std.mem.Allocator,
     mode: BgMode,
 ) void {
     const out = state.output;
