@@ -8,32 +8,21 @@ const wp = wayland.client.wp;
 const cairo = @import("cairo.zig");
 const Surface = cairo.Surface;
 
-pub const drifter = @import("drifter.zig");
+const drifter = @import("drifter.zig");
+pub const State = drifter.State;
 pub const Config = drifter.Config;
-const State = drifter.State;
 
 const log = std.log.scoped(.drifter);
 
-var state: *State = undefined;
-
-pub fn init(alloc: std.mem.Allocator, display: ?*anyopaque, cfg: Config) !void {
+pub fn init(display: ?*anyopaque, state: *State) !void {
     const display_ptr: *wl.Display = @ptrCast(display.?);
-    state = State.init(alloc, cfg);
 
     const registry = try display_ptr.getRegistry();
     registry.setListener(*State, drifter.registryListener, state);
 }
 
-pub fn deinit() void {
-    state.deinit();
-}
-
-pub fn update(cfg: Config) void {
-    state.output.config = cfg;
-}
-
-pub fn create(alloc: std.mem.Allocator) Surface.SurfaceError!*Surface {
-    const surface: *Surface = .createFromPng(alloc, state.output.config.path);
+pub fn create(alloc: std.mem.Allocator, path: [:0]const u8) Surface.SurfaceError!*Surface {
+    const surface: *Surface = .createFromPng(alloc, path);
 
     if (surface.status() != .success) {
         surface.destroy();
@@ -43,7 +32,11 @@ pub fn create(alloc: std.mem.Allocator) Surface.SurfaceError!*Surface {
     return surface;
 }
 
-pub fn render(alloc: std.mem.Allocator, surface: *Surface) void {
+pub fn render(
+    surface: *Surface,
+    state: *State,
+    alloc: std.mem.Allocator,
+) void {
     const out = state.output;
     if (out.needs_ack) {
         out.needs_ack = false;
