@@ -6,6 +6,8 @@ const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 
 const cairo = @import("cairo.zig");
+const Surface = cairo.Surface;
+
 pub const drifter = @import("drifter.zig");
 pub const Config = drifter.Config;
 const State = drifter.State;
@@ -30,20 +32,18 @@ pub fn update(cfg: Config) void {
     state.output.config = cfg;
 }
 
-pub fn create(alloc: std.mem.Allocator) !*cairo.Surface {
-    const surface: *cairo.Surface = .createFromPng(alloc, state.output.config.path);
+pub fn create(alloc: std.mem.Allocator) Surface.SurfaceError!*Surface {
+    const surface: *Surface = .createFromPng(alloc, state.output.config.path);
 
-    const status = surface.status();
-    if (status != .success) {
+    if (surface.status() != .success) {
         surface.destroy();
-        log.err("failed to read background image: {s}", .{@tagName(status)});
-        return error.CreateSurfaceFailed;
+        return surface.err();
     }
 
     return surface;
 }
 
-pub fn render(alloc: std.mem.Allocator, surface: *cairo.Surface) void {
+pub fn render(alloc: std.mem.Allocator, surface: *Surface) void {
     const out = state.output;
     if (out.needs_ack) {
         out.needs_ack = false;
