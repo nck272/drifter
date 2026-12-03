@@ -50,6 +50,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
             .imports = &.{
                 .{ .name = "drifter", .module = drifter },
+                .{ .name = "wayland", .module = wayland },
             },
         }),
     });

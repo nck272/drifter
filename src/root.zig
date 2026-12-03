@@ -12,55 +12,38 @@ const State = drifter.State;
 
 const log = std.log.scoped(.drifter);
 
-var state: ?*State = null;
-var display: ?*wl.Display = null;
-var surface: ?*cairo.Surface = null;
-var should_redraw = false;
+var state: *State = undefined;
 
-pub fn init(alloc: std.mem.Allocator, cfg: Config) !void {
-    display = try wl.Display.connect(null);
+pub fn init(alloc: std.mem.Allocator, display: *wl.Display, cfg: Config) !void {
     state = State.init(alloc, cfg);
 
-    const registry = try display.?.getRegistry();
-    registry.setListener(*State, drifter.registryListener, state.?);
-
-    if (display.?.roundtrip() != .SUCCESS) std.process.fatal("Roundtrip failed.", .{});
-}
-
-pub fn dispatch() bool {
-    return display.?.dispatch() == .SUCCESS;
+    const registry = try display.getRegistry();
+    registry.setListener(*State, drifter.registryListener, state);
 }
 
 pub fn deinit() void {
-    if (display) |d| d.disconnect();
-    if (state) |st| st.deinit();
+    state.deinit();
 }
 
 pub fn update(cfg: Config) void {
-    std.debug.assert(state != null);
-    state.?.output.config = cfg;
+    state.output.config = cfg;
 }
 
-pub fn redraw(alloc: std.mem.Allocator) void {
-    std.debug.assert(state != null);
+pub fn create(alloc: std.mem.Allocator) !*cairo.Surface {
+    const surface: *cairo.Surface = .createFromPng(alloc, state.output.config.path);
 
-    if (surface) |sf| sf.destroy();
-    surface = .createFromPng(alloc, state.?.output.config.path);
-
-    const status = surface.?.status();
+    const status = surface.status();
     if (status != .success) {
+        surface.destroy();
         log.err("failed to read background image: {s}", .{@tagName(status)});
-        return;
+        return error.CreateSurfaceFailed;
     }
 
-    should_redraw = true;
+    return surface;
 }
 
-pub fn render(alloc: std.mem.Allocator) void {
-    std.debug.assert(state != null);
-    std.debug.assert(surface != null);
-
-    const out = state.?.output;
+pub fn render(alloc: std.mem.Allocator, surface: *cairo.Surface) void {
+    const out = state.output;
     if (out.needs_ack) {
         log.debug("acknowledge", .{});
         out.needs_ack = false;
@@ -71,26 +54,22 @@ pub fn render(alloc: std.mem.Allocator) void {
 
     if (out.width <= 0 or out.height <= 0) return;
 
-    if (should_redraw) {
-        var buffer_width: u32 = 0;
-        var buffer_height: u32 = 0;
-        drifter.getBufferSize(out, &buffer_width, &buffer_height);
+    var buffer_width: u32 = 0;
+    var buffer_height: u32 = 0;
+    drifter.getBufferSize(out, &buffer_width, &buffer_height);
 
-        const buf: ?*wl.Buffer = drifter.drawBuffer(
-            alloc,
-            out,
-            surface.?,
-            buffer_width,
-            buffer_height,
-        );
-        defer if (buf) |b| b.destroy();
-        if (buf == null) return;
+    const buf: ?*wl.Buffer = drifter.drawBuffer(
+        alloc,
+        out,
+        surface,
+        buffer_width,
+        buffer_height,
+    );
+    defer if (buf) |b| b.destroy();
+    if (buf == null) return;
 
-        out.surface.?.attach(buf, 0, 0);
-        out.surface.?.damageBuffer(0, 0, @intCast(buffer_width), @intCast(buffer_height));
-
-        should_redraw = false;
-    }
+    out.surface.?.attach(buf, 0, 0);
+    out.surface.?.damageBuffer(0, 0, @intCast(buffer_width), @intCast(buffer_height));
 
     if (out.viewport) |vp| {
         vp.setDestination(@intCast(out.width), @intCast(out.height));

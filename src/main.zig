@@ -1,5 +1,7 @@
 const std = @import("std");
 const drifter = @import("drifter");
+const wayland = @import("wayland");
+const wl = wayland.client.wl;
 const globals = @import("globals.zig");
 
 const log = std.log.scoped(.drifter);
@@ -21,14 +23,18 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     const cfg = try parse(args[1..]);
 
-    try drifter.init(globals.alloc, cfg);
-    defer drifter.deinit();
+    const display = try wl.Display.connect(null);
 
+    try drifter.init(globals.alloc, display, cfg);
+    defer drifter.deinit();
     drifter.update(cfg);
 
-    while (drifter.dispatch()) {
-        drifter.redraw(globals.alloc);
-        drifter.render(globals.alloc);
+    if (display.roundtrip() != .SUCCESS) std.process.fatal("Roundtrip failed.", .{});
+
+    const surface = try drifter.create(globals.alloc);
+
+    while (display.dispatch() == .SUCCESS) {
+        drifter.render(globals.alloc, surface);
     }
 }
 
