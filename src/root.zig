@@ -14,10 +14,11 @@ const log = std.log.scoped(.drifter);
 
 var state: *State = undefined;
 
-pub fn init(alloc: std.mem.Allocator, display: *wl.Display, cfg: Config) !void {
+pub fn init(alloc: std.mem.Allocator, display: ?*anyopaque, cfg: Config) !void {
+    const display_ptr: *wl.Display = @ptrCast(display.?);
     state = State.init(alloc, cfg);
 
-    const registry = try display.getRegistry();
+    const registry = try display_ptr.getRegistry();
     registry.setListener(*State, drifter.registryListener, state);
 }
 
@@ -45,7 +46,6 @@ pub fn create(alloc: std.mem.Allocator) !*cairo.Surface {
 pub fn render(alloc: std.mem.Allocator, surface: *cairo.Surface) void {
     const out = state.output;
     if (out.needs_ack) {
-        log.debug("acknowledge", .{});
         out.needs_ack = false;
 
         std.debug.assert(out.layer_surface != null);
