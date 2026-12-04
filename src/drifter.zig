@@ -2,6 +2,9 @@ const std = @import("std");
 const cairo = @import("cairo.zig");
 
 const pool_buffer = @import("pool-buffer.zig");
+const Context = @import("Context.zig");
+const Output = @import("Output.zig");
+const Surface = cairo.Surface;
 
 const wayland = @import("wayland");
 const zwlr = wayland.client.zwlr;
@@ -12,259 +15,105 @@ const log = std.log.scoped(.drifter);
 
 const FRACT_DENOM = 120;
 
-pub const State = struct {
-    output: *Output,
+pub fn setup(display: ?*anyopaque, ctx: *Context) !void {
+    const display_ptr: *wl.Display = @ptrCast(display.?);
 
-    display: ?*wl.Display,
-    compositor: ?*wl.Compositor,
-    shm: ?*wl.Shm,
-    layer_shell: ?*zwlr.LayerShellV1,
-    viewporter: ?*wp.Viewporter,
-    single_pixel_buffer_manager: ?*wp.SinglePixelBufferManagerV1,
-    fract_scale_manager: ?*wp.FractionalScaleManagerV1,
+    const registry = try display_ptr.getRegistry();
+    registry.setListener(*Context, Context.registryListener, ctx);
+}
 
-    pub fn init(alloc: std.mem.Allocator) *@This() {
-        const self = alloc.create(@This()) catch logOOM();
-        self.* = .{
-            .output = .init(alloc, self),
-            .display = null,
-            .compositor = null,
-            .shm = null,
-            .layer_shell = null,
-            .viewporter = null,
-            .single_pixel_buffer_manager = null,
-            .fract_scale_manager = null,
-        };
-        return self;
-    }
-
-    pub fn deinit(self: *@This()) void {
-        self.output.deinit();
-    }
-};
-
-pub const BgMode = enum {
-    stretch,
-    fill,
-    fit,
-    center,
-    tile,
-    none,
-};
-
-pub const Output = struct {
-    wl_name: u32,
-    wl_output: ?*wl.Output,
-    state: *State,
-    name: []const u8,
-    identifier: []const u8,
-
-    surface: ?*wl.Surface,
-    layer_surface: ?*zwlr.LayerSurfaceV1,
-    viewport: ?*wp.Viewport,
-    fract_scale: ?*wp.FractionalScaleV1,
-
+pub fn render(
     alloc: std.mem.Allocator,
-    width: u32,
-    height: u32,
-    scale: i32,
-    pref_fract_scale: u32,
-    configure_serial: u32,
-    needs_ack: bool,
+    ctx: *Context,
+) !void {
+    const out = ctx.output;
+    if (out.needs_ack) {
+        out.needs_ack = false;
 
-    pub fn init(alloc: std.mem.Allocator, state_: *State) *@This() {
-        const self = alloc.create(@This()) catch logOOM();
-        self.* = .{
-            .alloc = alloc,
-            .wl_name = 0,
-            .wl_output = null,
-            .state = state_,
-            .name = undefined,
-            .identifier = undefined,
-
-            .surface = null,
-            .layer_surface = null,
-            .viewport = null,
-            .fract_scale = null,
-
-            .width = 0,
-            .height = 0,
-            .scale = 0,
-            .pref_fract_scale = 0,
-            .configure_serial = 0,
-            .needs_ack = false,
-        };
-        return self;
+        std.debug.assert(out.layer_surface != null);
+        out.layer_surface.?.ackConfigure(out.configure_serial);
     }
 
-    pub fn deinit(self: *@This()) void {
-        if (self.layer_surface) |ls| ls.destroy();
-        if (self.surface) |s| s.destroy();
-        if (self.viewport) |vp| vp.destroy();
-        if (self.fract_scale) |fs| fs.destroy();
+    if (out.width <= 0 or out.height <= 0) return;
 
-        std.debug.assert(self.wl_output != null);
-        self.wl_output.?.destroy();
+    const surface: *Surface = .createFromPng(alloc, ctx.config.path);
 
-        const alloc = self.alloc;
-        alloc.free(self.name);
-        alloc.free(self.identifier);
-        alloc.destroy(self);
+    if (surface.status() != .success) {
+        surface.destroy();
+        return surface.err();
     }
 
-    pub fn listener(_: *wl.Output, event: wl.Output.Event, output: *Output) void {
-        switch (event) {
-            .done => {
-                if (output.layer_surface == null) output.createLayerSurface();
-            },
-            .scale => |factor| {
-                output.scale = factor.factor;
-            },
-            .name => |name_t| {
-                const name = std.mem.span(name_t.name);
-                output.name = output.alloc.dupe(u8, name) catch logOOM();
-            },
-            .description => |desc_t| {
-                const desc = std.mem.span(desc_t.description);
-                output.identifier = output.alloc.dupe(u8, desc) catch logOOM();
-            },
-            else => {},
-        }
+    if (ctx.surface) |sf| sf.destroy();
+    ctx.surface = surface;
+
+    var buffer_width: u32 = 0;
+    var buffer_height: u32 = 0;
+    getBufferSize(out, &buffer_width, &buffer_height);
+
+    const buf: ?*wl.Buffer = drawBuffer(
+        alloc,
+        out,
+        ctx.surface.?,
+        buffer_width,
+        buffer_height,
+        ctx.config.mode,
+    );
+    defer if (buf) |b| b.destroy();
+    if (buf == null) return;
+
+    out.surface.?.attach(buf, 0, 0);
+    out.surface.?.damageBuffer(0, 0, @intCast(buffer_width), @intCast(buffer_height));
+
+    if (out.viewport) |vp| {
+        vp.setDestination(@intCast(out.width), @intCast(out.height));
+    } else {
+        out.surface.?.setBufferScale(out.scale);
     }
 
-    fn createLayerSurface(self: *@This()) void {
-        self.surface = self.state.compositor.?.createSurface() catch logOOM();
-        std.debug.assert(self.surface != null);
+    out.surface.?.commit();
+}
 
-        const input_region = self.state.compositor.?.createRegion() catch logOOM();
-        self.surface.?.setInputRegion(input_region);
-        input_region.destroy();
-
-        if (self.state.fract_scale_manager) |fcm| {
-            self.fract_scale = fcm.getFractionalScale(self.surface.?) catch logOOM();
-            std.debug.assert(self.fract_scale != null);
-            self.fract_scale.?.setListener(*Output, fractScaleListener, self);
-        }
-
-        if (self.state.viewporter) |vpr| {
-            if (self.state.fract_scale_manager != null) {
-                self.viewport = vpr.getViewport(self.surface.?) catch logOOM();
-            }
-        }
-
-        self.layer_surface = self.state.layer_shell.?.getLayerSurface(
-            self.surface.?,
-            self.wl_output,
-            .background,
-            "wallpaper",
-        ) catch logOOM();
-        std.debug.assert(self.layer_surface != null);
-        self.layer_surface.?.setSize(0, 0);
-        self.layer_surface.?.setAnchor(.{
-            .top = true,
-            .right = true,
-            .bottom = true,
-            .left = true,
-        });
-        self.layer_surface.?.setExclusiveZone(-1);
-        self.layer_surface.?.setListener(*Output, layerSurfaceListener, self);
-        self.surface.?.commit();
+pub fn getBufferSize(out: *Output, buffer_width: *u32, buffer_height: *u32) void {
+    if (out.pref_fract_scale > 0 and out.ctx.viewporter != null) {
+        buffer_width.* = (out.width * out.pref_fract_scale + FRACT_DENOM / 2) / FRACT_DENOM;
+        buffer_height.* = (out.height * out.pref_fract_scale + FRACT_DENOM / 2) / FRACT_DENOM;
+    } else {
+        buffer_width.* = out.width * @as(u32, @intCast(out.scale));
+        buffer_height.* = out.height * @as(u32, @intCast(out.scale));
     }
+}
 
-    fn fractScaleListener(
-        _: *wp.FractionalScaleV1,
-        event: wp.FractionalScaleV1.Event,
-        output: *Output,
-    ) void {
-        switch (event) {
-            .preferred_scale => |preferred_scale| {
-                output.pref_fract_scale = preferred_scale.scale;
-            },
-        }
-    }
+pub fn drawBuffer(
+    alloc: std.mem.Allocator,
+    out: *Output,
+    surface: *cairo.Surface,
+    buffer_width: u32,
+    buffer_height: u32,
+    mode: Context.BgMode,
+) ?*wl.Buffer {
+    const pool_buf = alloc.create(pool_buffer) catch std.process.fatal("Out of memory!", .{});
+    pool_buf.init(
+        alloc,
+        out.ctx.shm,
+        @intCast(buffer_width),
+        @intCast(buffer_height),
+        .xrgb8888,
+    ) catch |err| {
+        log.err("failed to create pool buffer: {}", .{err});
+        return null;
+    };
+    defer pool_buf.deinit(alloc);
 
-    fn layerSurfaceListener(
-        _: *zwlr.LayerSurfaceV1,
-        event: zwlr.LayerSurfaceV1.Event,
-        output: *Output,
-    ) void {
-        switch (event) {
-            .configure => |conf| {
-                output.width = conf.width;
-                output.height = conf.height;
-                output.configure_serial = conf.serial;
-                output.needs_ack = true;
-            },
-            .closed => {
-                log.debug("destroying output {s} ({s})", .{
-                    output.name,
-                    output.identifier,
-                });
-                output.deinit();
-            },
-        }
-    }
-};
+    const cairo_ = pool_buf.cairo_;
+    std.debug.assert(cairo_ != null);
+    cairo_.?.paint();
 
-pub fn registryListener(
-    registry: *wl.Registry,
-    event: wl.Registry.Event,
-    state: *State,
-) void {
-    switch (event) {
-        .global => |ev| {
-            if (std.mem.orderZ(u8, wl.Compositor.interface.name, ev.interface) == .eq) {
-                state.compositor = registry.bind(
-                    ev.name,
-                    wl.Compositor,
-                    ev.version,
-                ) catch logOOM();
-            } else if (std.mem.orderZ(u8, wl.Shm.interface.name, ev.interface) == .eq) {
-                state.shm = registry.bind(
-                    ev.name,
-                    wl.Shm,
-                    ev.version,
-                ) catch logOOM();
-            } else if (std.mem.orderZ(u8, zwlr.LayerShellV1.interface.name, ev.interface) == .eq) {
-                state.layer_shell = registry.bind(
-                    ev.name,
-                    zwlr.LayerShellV1,
-                    ev.version,
-                ) catch logOOM();
-            } else if (std.mem.orderZ(u8, wp.Viewporter.interface.name, ev.interface) == .eq) {
-                state.viewporter = registry.bind(
-                    ev.name,
-                    wp.Viewporter,
-                    ev.version,
-                ) catch logOOM();
-            } else if (std.mem.orderZ(u8, wp.SinglePixelBufferManagerV1.interface.name, ev.interface) == .eq) {
-                state.single_pixel_buffer_manager = registry.bind(
-                    ev.name,
-                    wp.SinglePixelBufferManagerV1,
-                    ev.version,
-                ) catch logOOM();
-            } else if (std.mem.orderZ(u8, wp.FractionalScaleManagerV1.interface.name, ev.interface) == .eq) {
-                state.fract_scale_manager = registry.bind(
-                    ev.name,
-                    wp.FractionalScaleManagerV1,
-                    ev.version,
-                ) catch logOOM();
-            } else if (std.mem.orderZ(u8, wl.Output.interface.name, ev.interface) == .eq) {
-                state.output.wl_name = ev.name;
-                state.output.wl_output = registry.bind(
-                    ev.name,
-                    wl.Output,
-                    ev.version,
-                ) catch logOOM();
+    renderBackgroundImage(alloc, cairo_.?, surface, buffer_width, buffer_height, mode);
 
-                std.debug.assert(state.output.wl_output != null);
-                state.output.wl_output.?.setListener(*Output, Output.listener, state.output);
-            }
-        },
-        .global_remove => {
-            state.output.deinit();
-        },
-    }
+    const wl_buff: ?*wl.Buffer = pool_buf.buffer;
+    pool_buf.buffer = null;
+
+    return wl_buff;
 }
 
 fn renderBackgroundImage(
@@ -273,7 +122,7 @@ fn renderBackgroundImage(
     surface: *cairo.Surface,
     buffer_width: u32,
     buffer_height: u32,
-    mode: BgMode,
+    mode: Context.BgMode,
 ) void {
     const iw: f64 = @floatFromInt(surface.getWidth());
     const ih: f64 = @floatFromInt(surface.getHeight());
@@ -327,51 +176,4 @@ fn renderBackgroundImage(
     }
     cairo_.paint();
     cairo_.restore();
-}
-
-pub fn getBufferSize(out: *Output, buffer_width: *u32, buffer_height: *u32) void {
-    if (out.pref_fract_scale > 0 and out.state.viewporter != null) {
-        buffer_width.* = (out.width * out.pref_fract_scale + FRACT_DENOM / 2) / FRACT_DENOM;
-        buffer_height.* = (out.height * out.pref_fract_scale + FRACT_DENOM / 2) / FRACT_DENOM;
-    } else {
-        buffer_width.* = out.width * @as(u32, @intCast(out.scale));
-        buffer_height.* = out.height * @as(u32, @intCast(out.scale));
-    }
-}
-
-pub fn drawBuffer(
-    alloc: std.mem.Allocator,
-    out: *Output,
-    surface: *cairo.Surface,
-    buffer_width: u32,
-    buffer_height: u32,
-    mode: BgMode,
-) ?*wl.Buffer {
-    const pool_buf = alloc.create(pool_buffer) catch logOOM();
-    pool_buf.init(
-        alloc,
-        out.state.shm,
-        @intCast(buffer_width),
-        @intCast(buffer_height),
-        .xrgb8888,
-    ) catch |err| {
-        log.err("failed to create pool buffer: {}", .{err});
-        return null;
-    };
-    defer pool_buf.deinit(alloc);
-
-    const cairo_ = pool_buf.cairo_;
-    std.debug.assert(cairo_ != null);
-    cairo_.?.paint();
-
-    renderBackgroundImage(alloc, cairo_.?, surface, buffer_width, buffer_height, mode);
-
-    const wl_buff: ?*wl.Buffer = pool_buf.buffer;
-    pool_buf.buffer = null;
-
-    return wl_buff;
-}
-
-pub fn logOOM() noreturn {
-    std.process.fatal("Out of memory!", .{});
 }
